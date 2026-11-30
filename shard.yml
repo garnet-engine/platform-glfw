@@ -1,0 +1,12 @@
+name: garnet-platform-glfw
+version: 0.1.0
+crystal: ">= 1.19.1"
+license: MIT
+description: Explicit GLFW host lifecycle for standalone Garnet examples
+dependencies:
+  gl:
+    path: ../gl.cr
+  glfw:
+    path: ../glfw.cr
+  garnet-input:
+    path: ../input
