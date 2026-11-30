@@ -5,8 +5,11 @@ license: MIT
 description: Explicit GLFW host lifecycle for standalone Garnet examples
 dependencies:
   gl:
-    path: ../gl.cr
+    github: garnet-engine/gl.cr
+    branch: main
   glfw:
-    path: ../glfw.cr
+    github: garnet-engine/glfw.cr
+    branch: main
   garnet-input:
-    path: ../input
+    github: garnet-engine/input
+    branch: main
