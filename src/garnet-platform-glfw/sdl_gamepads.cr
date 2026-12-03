@@ -1,7 +1,13 @@
 require "garnet-input"
 require "./input"
 
-@[Link("SDL3", pkg_config: "sdl3")]
+# On Windows, SDL3.lib is the import library; naming SDL3.dll lets Crystal
+# copy it beside the executable.
+{% if flag?(:win32) %}
+  @[Link("SDL3", dll: "SDL3.dll")]
+{% else %}
+  @[Link("SDL3", pkg_config: "sdl3")]
+{% end %}
 lib LibSDLGamepads
   INIT_GAMEPAD = 0x2000_u32
   BUTTON_DOWN  =  0x651_u32
