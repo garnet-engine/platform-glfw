@@ -89,4 +89,6 @@ jobs:
           mkdir -p bin
           cp "$RUNNER_TEMP"/mesa/x64/*.dll bin/
           CRYSTAL_PATH="$(crystal env CRYSTAL_PATH);src" crystal build spec/*_spec.cr -o bin/spec.exe
+          # Crystal copies the DLLs named by @[Link(dll: ...)] beside the exe.
+          test -f bin/glfw3.dll && test -f bin/SDL3.dll
           ./bin/spec.exe
