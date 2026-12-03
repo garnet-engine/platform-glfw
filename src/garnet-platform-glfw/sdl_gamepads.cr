@@ -37,6 +37,10 @@ lib LibSDLGamepads
   fun poll_event = SDL_PollEvent(event : Event*) : Bool
   fun button = SDL_GetGamepadButton(pad : Void*, index : Int32) : Bool
   fun axis = SDL_GetGamepadAxis(pad : Void*, index : Int32) : Int16
+  fun properties = SDL_GetGamepadProperties(pad : Void*) : UInt32
+  fun boolean_property = SDL_GetBooleanProperty(properties : UInt32, name : UInt8*, default : Bool) : Bool
+  fun rumble = SDL_RumbleGamepad(pad : Void*, low : UInt16, high : UInt16, milliseconds : UInt32) : Bool
+  fun rumble_triggers = SDL_RumbleGamepadTriggers(pad : Void*, left : UInt16, right : UInt16, milliseconds : UInt32) : Bool
 end
 
 module Garnet::Platform
@@ -51,7 +55,14 @@ module Garnet::Platform
   # `GLFWInput` (and so of `App::Desktop`); `Input::Devices` then emits each
   # frame's `GamepadButtonEvent`s in press order. Without SDL3 at runtime,
   # input falls back to GLFW's joysticks.
+  #
+  # It is also the source's `Input::HapticOutput`: `SDL_RumbleGamepad` and
+  # `SDL_RumbleGamepadTriggers` on every desktop platform (GameController or
+  # HIDAPI on macOS, XInput, Windows.Gaming.Input or HIDAPI on Windows, evdev
+  # force feedback on Linux), with features from SDL's capability
+  # properties.
   class SDLGamepads < GamepadSource
+    include Input::HapticOutput
     # SDL's indices arranged in Garnet::Input::GamepadButton order.
     private BUTTONS = {0, 1, 2, 3, 9, 10, 4, 6, 5, 7, 8, 11, 14, 12, 13}
     @devices = {} of Int32 => Void*
@@ -112,6 +123,28 @@ module Garnet::Platform
         true
       end
       {samples, presses.select { |(id, _)| samples.has_key?(id) }}
+    end
+
+    def haptic_output : Input::HapticOutput?
+      self
+    end
+
+    def haptic_features(device : Int32) : Input::HapticFeatures
+      pad = @devices[device]? || return Input::HapticFeatures::None
+      properties = LibSDLGamepads.properties(pad)
+      features = Input::HapticFeatures::None
+      features |= Input::HapticFeatures::Rumble if LibSDLGamepads.boolean_property(properties, "SDL.joystick.cap.rumble", false)
+      features |= Input::HapticFeatures::TriggerRumble if LibSDLGamepads.boolean_property(properties, "SDL.joystick.cap.trigger_rumble", false)
+      features
+    end
+
+    def rumble(device : Int32, rumble : Input::Rumble) : Nil
+      pad = @devices[device]? || return
+      # SDL stops each effect itself after the duration (capped at UInt32 ms).
+      milliseconds = rumble.stop? ? 0_u32 : rumble.duration.total_milliseconds.clamp(1.0, UInt32::MAX.to_f64).to_u32
+      level = ->(value : Float32) { rumble.stop? ? 0_u16 : JoystickHaptics.motor(value) }
+      LibSDLGamepads.rumble(pad, level.call(rumble.low), level.call(rumble.high), milliseconds)
+      LibSDLGamepads.rumble_triggers(pad, level.call(rumble.left_trigger), level.call(rumble.right_trigger), milliseconds)
     end
 
     def close : Nil

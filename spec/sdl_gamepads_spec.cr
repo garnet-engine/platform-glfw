@@ -94,3 +94,49 @@ ensure
   LibSDLVirtual.detach(id) if id && !id.zero?
   input.try &.close
 end
+
+# Motor levels a virtual pad's rumble callbacks received, per callback.
+private class RumbleLog
+  getter body = [] of Tuple(UInt16, UInt16)
+  getter triggers = [] of Tuple(UInt16, UInt16)
+end
+
+it "rumbles SDL pads, triggers included, and reports their haptic features" do
+  log = RumbleLog.new
+  input = Garnet::Platform::SDLGamepads.new
+  input.haptic_output.should be(input)
+  desc = LibSDLVirtual::Descriptor.new
+  desc.version = sizeof(LibSDLVirtual::Descriptor).to_u32
+  desc.type = 1_u16
+  desc.buttons = 15_u16
+  desc.axes = 6_u16
+  desc.callbacks[2] = Box.box(log) # userdata
+  desc.callbacks[5] = ->(data : Void*, low : UInt16, high : UInt16) {
+    Box(RumbleLog).unbox(data).body << {low, high}
+    true
+  }.pointer
+  desc.callbacks[6] = ->(data : Void*, left : UInt16, right : UInt16) {
+    Box(RumbleLog).unbox(data).triggers << {left, right}
+    true
+  }.pointer
+  id = LibSDLVirtual.attach(pointerof(desc))
+  input.poll(true)
+  device = id.to_i
+  input.haptic_features(device).should eq(Garnet::Input::HapticFeatures::Rumble | Garnet::Input::HapticFeatures::TriggerRumble)
+  input.haptic_features(device + 1000).none?.should be_true
+
+  devices = Garnet::Input::Devices.new
+  driver = Garnet::Input::HapticsDriver.new(input)
+  driver.sync(devices.haptics, [device])
+  devices.haptics.rumble(device, 1, 0.5, 200.milliseconds, right_trigger: 0.25).should be_true
+  driver.sync(devices.haptics, [device])
+  log.body.last.should eq({65535_u16, 32768_u16})
+  log.triggers.last.should eq({0_u16, 16384_u16})
+  devices.haptics.stop(device)
+  driver.sync(devices.haptics, [device])
+  log.body.last.should eq({0_u16, 0_u16})
+  log.triggers.last.should eq({0_u16, 0_u16})
+ensure
+  LibSDLVirtual.detach(id) if id && !id.zero?
+  input.try &.close
+end
