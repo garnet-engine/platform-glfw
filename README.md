@@ -16,14 +16,61 @@ applications that manage the window and input loop directly.
 `require "garnet-platform-glfw/input"`, which needs no OpenGL) owns a GLFW
 window's key, character, mouse, scroll, cursor-enter and focus callbacks and
 feeds a backend-neutral `Garnet::Input::Devices`. Call `poll_gamepads` once
-per frame after polling events and `sync_cursor` after the frame to apply
-`devices.cursor`. Pass `map_point` to convert window points to logical
+per frame after polling events, and `sync_cursor` (to apply
+`devices.cursor`) and `sync_haptics` after the frame. Pass `map_point` to convert window points to logical
 coordinates (for example, a letterboxed virtual resolution). It installs a
 clipboard on `devices.clipboard`. Call `close` before closing the window.
 
 `GLFWHost` also reports `logical_size`, `content_scale` and `iconified?`;
 `poll_events` returns whether the window remains open, and `wait_events`
 blocks for input while the app is idle.
+
+## Rumble
+
+`GLFWInput#sync_haptics`, called once per frame after the frame (as
+`App::Desktop` does), plays the rumble gameplay asked for
+(`Gamepad#rumble`, see `garnet-input`'s README) through an
+`Input::HapticsDriver`, stops effects when their duration ends or the
+window loses focus, and reports each pad's `HapticFeatures`. GLFW 3.4 has
+no force feedback, so the output depends on the gamepad source:
+
+| Source | macOS | Windows | Linux |
+|---|---|---|---|
+| `SDLGamepads` | rumble + triggers (SDL) | rumble + triggers (SDL) | rumble (SDL evdev) |
+| GLFW joysticks | rumble + Xbox triggers (`GameControllerHaptics`) | rumble (`XInputHaptics`) | none |
+
+`XInputHaptics` loads XInput at runtime and drives XInput pads' body
+motors; trigger motors need Windows.Gaming.Input, so use SDL for those.
+`GameControllerHaptics` plays CoreHaptics continuous events on the
+`GCController` paired with each joystick (macOS 11+; the frameworks load
+at runtime). Both pair a GLFW joystick with its native controller by
+matching names (or XInput GUIDs) in order (`JoystickHaptics.match`), which
+is exact unless several identical pads reconnect in a different order.
+A `GamepadSource` plays rumble by returning an `Input::HapticOutput` from
+`#haptic_output`.
+
+## Pens
+
+GLFW reports a tablet pen as a mouse without pressure. `GLFWInput` (unless
+created with `pen: false`) installs a native hook that adds the pen's
+`Input::PointerInfo` (pressure, tilt, eraser, proximity) to the cursor moves
+and tip presses it feeds:
+
+- macOS: `CocoaPen`, a local `NSEvent` monitor on the window's tablet
+  events. Pure tablet-point events (pressure or tilt changes without
+  movement) become zero-delta moves; leaving proximity reports an
+  out-of-range move. Tilt is NSEvent's tilt × 90 degrees, Y flipped to the
+  W3C convention.
+- Windows: `Win32Pen` subclasses the window procedure and reads
+  `GetPointerPenInfo` from `WM_POINTER` messages before Windows promotes
+  them to the mouse messages GLFW handles.
+- Linux: pens report as plain mice (no X11/Wayland tablet support yet).
+
+Both hooks route events to their own `GLFWInput` (the monitor block or a
+window property carries it); nothing is process-wide. The specs drive
+`CocoaPen` with synthetic `CGEvent` tablet events and check
+`POINTER_PEN_INFO` mapping with constructed structures; real tablets have
+only been exercised through those paths.
 
 ## SDL3 gamepads
 

@@ -1,5 +1,10 @@
 require "glfw"
 require "garnet-input"
+require "./haptics"
+require "./pen/win32"
+{% if flag?(:darwin) %}
+  require "./pen/cocoa"
+{% end %}
 
 module Garnet::Platform
   # A gamepad backend that replaces GLFW's joystick API in `GLFWInput`
@@ -12,6 +17,11 @@ module Garnet::Platform
 
     # Releases the backend.
     abstract def close : Nil
+
+    # Plays rumble on this source's pads, or `nil` when it can't.
+    def haptic_output : Input::HapticOutput?
+      nil
+    end
   end
 
   # Feeds one GLFW window's input into backend-neutral `Input::Devices`.
@@ -20,6 +30,16 @@ module Garnet::Platform
   # focus callbacks, so gameplay and UI both read `Input::Devices` instead of
   # competing for callback slots. Works with any GLFW window (OpenGL or
   # Vulkan) and needs no graphics API. Use on the GLFW session thread.
+  #
+  # Pens: GLFW reports a tablet pen as a mouse, without pressure. With *pen*
+  # (the default) a native hook adds the pen's `Input::PointerInfo` to the
+  # cursor moves and button presses it feeds: `CocoaPen` on macOS and
+  # `Win32Pen` on Windows. Linux reports pens as plain mice.
+  #
+  # Rumble: `#sync_haptics`, called after each frame, plays the rumble that
+  # gameplay asked `devices.haptics` for, through the gamepad source's
+  # `GamepadSource#haptic_output` or, for GLFW's joysticks, the platform's
+  # `JoystickHaptics`.
   class GLFWInput
     # Converts window coordinates (screen points) to logical coordinates.
     property map_point : Proc(Float64, Float64, Tuple(Float32, Float32))
@@ -36,6 +56,19 @@ module Garnet::Platform
     @applied = Input::Cursor::Arrow
     @cursors = {} of Input::Cursor => ::GLFW::Cursor
     @base_cursor : ::GLFW::Cursor?
+    # The pen sample from the native hook, or `nil` for a mouse.
+    @pen : Input::PointerInfo? = nil
+    # GLFW's last cursor position in window coordinates.
+    @raw_cursor : Tuple(Float64, Float64)? = nil
+    {% if flag?(:darwin) %}
+      @pen_hook : CocoaPen? = nil
+    {% elsif flag?(:win32) %}
+      @pen_hook : Win32Pen? = nil
+    {% end %}
+    @pad_ids = [] of Int32
+    @joystick_haptics : JoystickHaptics? = nil
+    @haptics_driver : Input::HapticsDriver? = nil
+    @haptics_output : Input::HapticOutput? = nil
 
     private class Clipboard < Input::Clipboard
       def initialize(@window : ::GLFW::Window)
@@ -55,7 +88,7 @@ module Garnet::Platform
 
     # Installs callbacks on *window* that feed *devices*.
     def initialize(@window : ::GLFW::Window, @devices : Input::Devices,
-                   map_point : Proc(Float64, Float64, Tuple(Float32, Float32))? = nil)
+                   map_point : Proc(Float64, Float64, Tuple(Float32, Float32))? = nil, *, pen : Bool = true)
       @map_point = map_point || ->(x : Float64, y : Float64) { {x.to_f32, y.to_f32} }
       @gamepad_source = GLFWInput.default_gamepad_source.try(&.call)
       @base_cursor = @window.cursor
@@ -66,16 +99,58 @@ module Garnet::Platform
       @window.on_char { |character| @devices.text(character) }
       @window.on_mouse_button do |button, action, mods|
         if mapped = Input::MouseButton.from_value?(button.value)
-          @devices.mouse_button(mapped, self.class.transition(action), self.class.modifiers(mods))
+          @devices.mouse_button(mapped, self.class.transition(action), self.class.modifiers(mods), pointer_info)
         end
       end
       @window.on_cursor_position do |x, y|
+        @raw_cursor = {x, y}
         mx, my = @map_point.call(x, y)
-        @devices.mouse_move(mx, my)
+        @devices.mouse_move(mx, my, pointer_info)
       end
       @window.on_cursor_enter { |entered| @devices.mouse_leave unless entered }
       @window.on_scroll { |dx, dy| @devices.scroll(dx, dy) }
       @window.on_focus { |focused| @devices.focus(focused) }
+      install_pen if pen
+    end
+
+    private def install_pen : Nil
+      {% if flag?(:darwin) %}
+        @pen_hook = CocoaPen.new(self, @window)
+      {% elsif flag?(:win32) %}
+        @pen_hook = Win32Pen.new(self, @window)
+      {% end %}
+    end
+
+    # The device behind GLFW's pointer events: the pen sample the native
+    # hook last read, or a mouse.
+    def pointer_info : Input::PointerInfo
+      @pen || Input::PointerInfo::MOUSE
+    end
+
+    # Records the pen sample of the native event about to reach GLFW
+    # (`nil` for a mouse event) at window position *x*, *y*.
+    #
+    # GLFW drops a cursor move to its current position, so a pen that only
+    # changed pressure or tilt is fed here as a zero-delta move; *force*
+    # feeds the move regardless (for native events GLFW never sees).
+    def pen_sample(info : Input::PointerInfo?, x : Float64? = nil, y : Float64? = nil, *, force : Bool = false) : Nil
+      return if @closed
+      @pen = info
+      return unless info && x && y
+      return unless force || @raw_cursor == {x, y}
+      mx, my = @map_point.call(x, y)
+      @devices.mouse_move(mx, my, info)
+    end
+
+    # Reports that the pen left the tablet: one out-of-range move at the
+    # pointer, then mouse input again.
+    def pen_left : Nil
+      return if @closed
+      pen = @pen || return
+      @pen = nil
+      raw = @raw_cursor || return
+      mx, my = @map_point.call(raw[0], raw[1])
+      @devices.mouse_move(mx, my, pen.copy_with(pressure: 0_f32, in_range: false))
     end
 
     # Converts a GLFW key to the neutral key, or `Key::Unknown`.
@@ -105,6 +180,7 @@ module Garnet::Platform
       if source = @gamepad_source
         samples, presses = source.poll(@window.attribute(::GLFW::WindowHint::Focused) != 0)
         @devices.poll_gamepads(samples, nil, presses)
+        @pad_ids = samples.keys
         return
       end
       samples = {} of Int32 => Input::GamepadSample
@@ -117,6 +193,36 @@ module Garnet::Platform
         end
       end
       @devices.poll_gamepads(samples, generations)
+      @pad_ids = samples.keys
+    end
+
+    # Plays the rumble gameplay recorded on `devices.haptics` since the last
+    # call, stops effects whose duration ended (or all of them while the
+    # window is unfocused) and reports each pad's `Input::HapticFeatures`.
+    # Call once per frame after the frame, on the GLFW thread.
+    #
+    # *focused* defaults to the window's focus.
+    def sync_haptics(now : Time::Instant = Time.instant, *, focused : Bool? = nil) : Nil
+      return if @closed
+      output = haptics_output || return
+      if joysticks = @joystick_haptics
+        list = @pad_ids.map do |id|
+          joystick = ::GLFW::Joystick.new(id)
+          {id, joystick.name || "", joystick.guid || ""}
+        end
+        joysticks.refresh(list)
+      end
+      driver = @haptics_driver ||= Input::HapticsDriver.new(output)
+      focused = @window.attribute(::GLFW::WindowHint::Focused) != 0 if focused.nil?
+      driver.sync(@devices.haptics, @pad_ids, focused: focused, now: now)
+    end
+
+    private def haptics_output : Input::HapticOutput?
+      @haptics_output ||= if source = @gamepad_source
+                            source.haptic_output
+                          else
+                            @joystick_haptics = JoystickHaptics.native
+                          end
     end
 
     # Applies `Input::Devices#cursor` and `#pointer_lock?` to the window.
@@ -158,6 +264,15 @@ module Garnet::Platform
     def close : Nil
       return if @closed
       @closed = true
+      @haptics_driver.try(&.stop)
+      @haptics_driver = nil
+      @joystick_haptics.try(&.close)
+      @joystick_haptics = nil
+      @haptics_output = nil
+      {% if flag?(:darwin) || flag?(:win32) %}
+        @pen_hook.try(&.close)
+        @pen_hook = nil
+      {% end %}
       @gamepad_source.try(&.close)
       @gamepad_source = nil
       @window.clear_key_callback
