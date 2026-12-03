@@ -37,8 +37,10 @@ jobs:
       - name: Install shards
         run: shards install
 
+      # The macOS runners have no GPU, so NSGL can't create the OpenGL
+      # context host_spec needs; the Windows job runs it on Mesa llvmpipe.
       - name: Run specs
-        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec $(ls spec/*_spec.cr | grep -v host_spec)
 
   windows:
     runs-on: windows-latest
