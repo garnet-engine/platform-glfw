@@ -44,3 +44,24 @@ snapshot is still seen as a one-frame press. `garnet bundle` copies
 `Garnet::Input::Gamepads` registry and returns the Start presses in event
 order. Create, poll and close it on the main thread; it consumes SDL's event
 queue, so use one source per application.
+
+## Windows
+
+`GLFWHost.open` installs `glfwGetProcAddress` as the `GL.load` resolver
+right after making the context current, so the OpenGL commands newer than
+1.1 that `opengl32.dll` doesn't export resolve through the driver. On Windows
+the shard links GLFW's import library `glfw3dll.lib` (see the `glfw` shard)
+and SDL3's `SDL3.lib`:
+
+1. Download the prebuilt [GLFW 3.4 binaries](https://github.com/glfw/glfw/releases)
+   (`glfw-3.4.bin.WIN64.zip`) and, for `sdl_gamepads`, the
+   [SDL3 VC development package](https://github.com/libsdl-org/SDL/releases)
+   (`SDL3-devel-<version>-VC.zip`).
+2. Append their `lib-vc2022` and `lib\x64` folders to `CRYSTAL_LIBRARY_PATH`
+   (`;`-separated, starting from `crystal env CRYSTAL_LIBRARY_PATH`).
+3. Ship `glfw3.dll` (and `SDL3.dll`) beside the executable, or put their
+   folders on `PATH`.
+
+Machines without a GPU driver, such as CI runners, can use Mesa's llvmpipe
+`opengl32.dll` placed beside the executable; the Windows CI job runs the
+specs that way.

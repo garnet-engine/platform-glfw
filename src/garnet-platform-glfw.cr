@@ -11,6 +11,10 @@ module Garnet::Platform
 
     # Yields a host with a current OpenGL 3.3 core context and swap interval one.
     #
+    # It installs GLFW's `glfwGetProcAddress` as the `GL.load` resolver while
+    # the context is current, which Windows needs for every command newer than
+    # OpenGL 1.1.
+    #
     # The host owns its window and closes it when the block exits.
     def self.open(width : Int32, height : Int32, title : String, visible = true, &)
       ::GLFW.run do
@@ -24,6 +28,12 @@ module Garnet::Platform
         host = new(window)
         window.make_context_current
         ::GLFW.swap_interval(1)
+        {% unless flag?(:wasm32) %}
+          # Windows' opengl32.dll exports only OpenGL 1.1, so newer commands
+          # resolve through the context's loader; elsewhere this only serves
+          # `GL.proc_address`.
+          ::GL.load { |name| ::GLFW.proc_address(name).pointer }
+        {% end %}
         begin
           ::GL::Context.open { yield host }
         ensure
