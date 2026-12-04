@@ -1,10 +1,7 @@
 require "glfw"
 require "garnet-input"
 require "./haptics"
-require "./pen/win32"
-{% if flag?(:darwin) %}
-  require "./pen/cocoa"
-{% end %}
+require "./pen"
 
 module Garnet::Platform
   # A gamepad backend that replaces GLFW's joystick API in `GLFWInput`
@@ -41,6 +38,8 @@ module Garnet::Platform
   # `GamepadSource#haptic_output` or, for GLFW's joysticks, the platform's
   # `JoystickHaptics`.
   class GLFWInput
+    include PenSink
+
     # Converts window coordinates (screen points) to logical coordinates.
     property map_point : Proc(Float64, Float64, Tuple(Float32, Float32))
     # Builds the gamepad source of each new `GLFWInput`; `nil` (the
@@ -60,11 +59,7 @@ module Garnet::Platform
     @pen : Input::PointerInfo? = nil
     # GLFW's last cursor position in window coordinates.
     @raw_cursor : Tuple(Float64, Float64)? = nil
-    {% if flag?(:darwin) %}
-      @pen_hook : CocoaPen? = nil
-    {% elsif flag?(:win32) %}
-      @pen_hook : Win32Pen? = nil
-    {% end %}
+    @pen_hook : PenHook? = nil
     @pad_ids = [] of Int32
     @joystick_haptics : JoystickHaptics? = nil
     @haptics_driver : Input::HapticsDriver? = nil
@@ -110,15 +105,7 @@ module Garnet::Platform
       @window.on_cursor_enter { |entered| @devices.mouse_leave unless entered }
       @window.on_scroll { |dx, dy| @devices.scroll(dx, dy) }
       @window.on_focus { |focused| @devices.focus(focused) }
-      install_pen if pen
-    end
-
-    private def install_pen : Nil
-      {% if flag?(:darwin) %}
-        @pen_hook = CocoaPen.new(self, @window)
-      {% elsif flag?(:win32) %}
-        @pen_hook = Win32Pen.new(self, @window)
-      {% end %}
+      @pen_hook = Platform.install_pen(self, @window) if pen
     end
 
     # The device behind GLFW's pointer events: the pen sample the native
@@ -269,10 +256,8 @@ module Garnet::Platform
       @joystick_haptics.try(&.close)
       @joystick_haptics = nil
       @haptics_output = nil
-      {% if flag?(:darwin) || flag?(:win32) %}
-        @pen_hook.try(&.close)
-        @pen_hook = nil
-      {% end %}
+      @pen_hook.try(&.close)
+      @pen_hook = nil
       @gamepad_source.try(&.close)
       @gamepad_source = nil
       @window.clear_key_callback

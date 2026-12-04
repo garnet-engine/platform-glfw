@@ -58,7 +58,7 @@ module Garnet::Platform
   # that carry this pen sample.
   #
   # It subclasses the window procedure and keeps this object in a window
-  # property, so each window's messages reach its own `GLFWInput` without
+  # property, so each window's messages reach its own `PenSink` without
   # any process-wide state. Close it before another subclass of the same
   # window is removed.
   class Win32Pen
@@ -97,11 +97,13 @@ module Garnet::Platform
     end
 
     {% if flag?(:win32) %}
+      include PenHook
+
       @hwnd : Void*
       @original = Pointer(Void).null
       @procedure = Pointer(Void).null
 
-      def initialize(@input : GLFWInput, window : ::GLFW::Window)
+      def initialize(@sink : PenSink, window : ::GLFW::Window)
         @hwnd = window.win32_window
         LibWinPen.set_prop(@hwnd, PROPERTY, Box.box(self))
         procedure = ->(hwnd : Void*, message : UInt32, wparam : UInt64, lparam : Int64) do
@@ -119,7 +121,7 @@ module Garnet::Platform
           when WM_POINTERUPDATE, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERENTER, WM_POINTERLEAVE
             pointer(message, (wparam & 0xFFFF).to_u32)
           when 0x0200_u32..0x020D_u32 # mouse messages
-            @input.pen_sample(nil) unless Win32Pen.pen_promoted?(LibWinPen.get_message_extra_info)
+            @sink.pen_sample(nil) unless Win32Pen.pen_promoted?(LibWinPen.get_message_extra_info)
           end
         rescue ex
           STDERR.puts "Win32Pen: #{ex.message}"
@@ -136,12 +138,12 @@ module Garnet::Platform
         return unless LibWinPen.get_pointer_type(id, out type) != 0 && type == PT_PEN
         return unless LibWinPen.get_pointer_pen_info(id, out pen) != 0
         if message == WM_POINTERLEAVE
-          @input.pen_left
+          @sink.pen_left
           return
         end
         point = pen.pointer_info.pixel_location
         LibWinPen.screen_to_client(@hwnd, pointerof(point))
-        @input.pen_sample(Win32Pen.info(pen), point.x.to_f64, point.y.to_f64)
+        @sink.pen_sample(Win32Pen.info(pen), point.x.to_f64, point.y.to_f64)
       end
 
       def close : Nil

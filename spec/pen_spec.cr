@@ -183,3 +183,57 @@ end
     end
   end
 {% end %}
+
+# Any `PenSink` can take a hook, not only `GLFWInput`.
+private class RecordingSink
+  include P::PenSink
+
+  getter samples = [] of Tuple(I::PointerInfo?, Float64?, Float64?, Bool)
+  getter exits = 0
+
+  def pen_sample(info : I::PointerInfo?, x : Float64? = nil, y : Float64? = nil, *, force : Bool = false) : Nil
+    @samples << {info, x, y, force}
+  end
+
+  def pen_left : Nil
+    @exits += 1
+  end
+end
+
+describe "Platform.install_pen" do
+  it "installs the platform's hook on a window for any pen sink" do
+    GLFW.run do
+      GLFW.window_hint(GLFW::WindowHint::ClientAPI, GLFW::ClientAPI::None)
+      GLFW.window_hint(GLFW::WindowHint::Visible, false)
+      window = GLFW::Window.new(200, 100)
+      sink = RecordingSink.new
+      hook = P.install_pen(sink, window)
+      begin
+        {% if flag?(:darwin) %}
+          hook.should be_a(P::CocoaPen)
+          pen = hook.as(P::CocoaPen)
+          P::ObjC.autorelease do
+            pen.handle(proximity(true, false))
+            pen.handle(tablet(23_u32, 40.0, 60.0, 0.6, 0.0, 0.0), any_window: true)
+            pen.handle(proximity(false, false))
+          end
+          sink.samples.size.should eq(1)
+          info, _, _, force = sink.samples[0]
+          info.not_nil!.pressure.should be_close(0.6, 1e-3)
+          force.should be_true
+          sink.exits.should eq(1)
+        {% elsif flag?(:win32) %}
+          hook.should be_a(P::Win32Pen)
+          LibPenSpec.send_message(window.win32_window, 0x0200_u32, 0_u64, 0_i64) # a plain mouse move
+          sink.samples.should eq([{nil, nil, nil, false}])
+        {% else %}
+          hook.should be_nil
+        {% end %}
+      ensure
+        hook.try &.close
+        hook.try &.close
+        window.close
+      end
+    end
+  end
+end
