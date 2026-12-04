@@ -66,8 +66,14 @@ and tip presses it feeds:
   them to the mouse messages GLFW handles.
 - Linux: pens report as plain mice (no X11/Wayland tablet support yet).
 
-Both hooks route events to their own `GLFWInput` (the monitor block or a
-window property carries it); nothing is process-wide. The specs drive
+Both hooks feed a `Platform::PenSink` (`pen_sample(info, x, y, force:)`
+and `pen_left`), which `GLFWInput` includes. Other owners of a window's
+callbacks, such as `garnet-ui-glfw`'s `UI::GLFWInput`, include it too and
+call `Platform.install_pen(sink, window)` after
+`require "garnet-platform-glfw/pen"`, which pulls only the hooks (no OpenGL,
+no gamepad or haptics backends) and returns `nil` on Linux and the web. Each
+hook routes events to its own sink (the monitor block or a window property
+carries it); nothing is process-wide. The specs drive
 `CocoaPen` with synthetic `CGEvent` tablet events and check
 `POINTER_PEN_INFO` mapping with constructed structures; real tablets have
 only been exercised through those paths.
