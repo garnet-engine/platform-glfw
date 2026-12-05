@@ -95,19 +95,22 @@ ensure
   input.try &.close
 end
 
-# Motor levels a virtual pad's rumble callbacks received, per callback.
+# Motor levels and LED colors a virtual pad's callbacks received.
 private class RumbleLog
   getter body = [] of Tuple(UInt16, UInt16)
   getter triggers = [] of Tuple(UInt16, UInt16)
+  getter leds = [] of Tuple(UInt8, UInt8, UInt8)
 end
 
-it "rumbles SDL pads, triggers included, and reports their haptic features" do
+it "rumbles SDL pads, triggers included, sets LEDs, and detects DeviceKind metadata" do
   log = RumbleLog.new
   input = Garnet::Platform::SDLGamepads.new
   input.haptic_output.should be(input)
   desc = LibSDLVirtual::Descriptor.new
   desc.version = sizeof(LibSDLVirtual::Descriptor).to_u32
   desc.type = 1_u16
+  desc.vendor = 0x054C_u16 # Sony PlayStation
+  desc.product = 0x0CE6_u16
   desc.buttons = 15_u16
   desc.axes = 6_u16
   desc.callbacks[2] = Box.box(log) # userdata
@@ -119,19 +122,36 @@ it "rumbles SDL pads, triggers included, and reports their haptic features" do
     Box(RumbleLog).unbox(data).triggers << {left, right}
     true
   }.pointer
+  desc.callbacks[7] = ->(data : Void*, red : UInt8, green : UInt8, blue : UInt8) {
+    Box(RumbleLog).unbox(data).leds << {red, green, blue}
+    true
+  }.pointer
   id = LibSDLVirtual.attach(pointerof(desc))
   input.poll(true)
   device = id.to_i
-  input.haptic_features(device).should eq(Garnet::Input::HapticFeatures::Rumble | Garnet::Input::HapticFeatures::TriggerRumble)
+  expected_features = Garnet::Input::HapticFeatures::Rumble |
+                      Garnet::Input::HapticFeatures::TriggerRumble |
+                      Garnet::Input::HapticFeatures::LED
+  input.haptic_features(device).should eq(expected_features)
   input.haptic_features(device + 1000).none?.should be_true
 
+  info = input.gamepad_info?(device)
+  info.should_not be_nil
+  info.try(&.kind).should eq(Garnet::Input::DeviceKind::PlayStation)
+  info.try(&.has_led).should be_true
+
   devices = Garnet::Input::Devices.new
+  input.sync_metadata(devices)
+  devices.gamepad_info?(device).try(&.kind).should eq(Garnet::Input::DeviceKind::PlayStation)
+
   driver = Garnet::Input::HapticsDriver.new(input)
   driver.sync(devices.haptics, [device])
   devices.haptics.rumble(device, 1, 0.5, 200.milliseconds, right_trigger: 0.25).should be_true
+  devices.haptics.set_led(device, 30_u8, 120_u8, 255_u8).should be_true
   driver.sync(devices.haptics, [device])
   log.body.last.should eq({65535_u16, 32768_u16})
   log.triggers.last.should eq({0_u16, 16384_u16})
+  log.leds.last.should eq({30_u8, 120_u8, 255_u8})
   devices.haptics.stop(device)
   driver.sync(devices.haptics, [device])
   log.body.last.should eq({0_u16, 0_u16})

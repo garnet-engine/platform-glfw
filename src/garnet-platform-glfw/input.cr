@@ -19,6 +19,10 @@ module Garnet::Platform
     def haptic_output : Input::HapticOutput?
       nil
     end
+
+    # Feeds per-gamepad metadata (`GamepadInfo`, `GamepadMotion`) into *devices*.
+    def sync_metadata(devices : Input::Devices) : Nil
+    end
   end
 
   # Feeds one GLFW window's input into backend-neutral `Input::Devices`.
@@ -105,6 +109,7 @@ module Garnet::Platform
       @window.on_cursor_enter { |entered| @devices.mouse_leave unless entered }
       @window.on_scroll { |dx, dy| @devices.scroll(dx, dy) }
       @window.on_focus { |focused| @devices.focus(focused) }
+      @window.on_drop { |paths| @devices.file_drop(paths) }
       @pen_hook = Platform.install_pen(self, @window) if pen
     end
 
@@ -167,6 +172,7 @@ module Garnet::Platform
       if source = @gamepad_source
         samples, presses = source.poll(@window.attribute(::GLFW::WindowHint::Focused) != 0)
         @devices.poll_gamepads(samples, nil, presses)
+        source.sync_metadata(@devices)
         @pad_ids = samples.keys
         return
       end
@@ -174,9 +180,14 @@ module Garnet::Platform
       generations = {} of Int32 => UInt64
       session = ::GLFW.session
       (0..LibGLFW::JOYSTICK_LAST).each do |id|
-        if state = ::GLFW::Joystick.new(id).gamepad_state
+        joystick = ::GLFW::Joystick.new(id)
+        if state = joystick.gamepad_state
           samples[id] = Input::GamepadSample.mapped(state.buttons, state.axes)
           generations[id] = session.joystick_generation(id)
+          if @devices.gamepad_info?(id).nil?
+            name = joystick.gamepad_name || joystick.name || ""
+            @devices.gamepad_info(id, Input::GamepadInfo.new(name: name, kind: Input::DeviceKind.detect(name)))
+          end
         end
       end
       @devices.poll_gamepads(samples, generations)
@@ -267,6 +278,7 @@ module Garnet::Platform
       @window.clear_cursor_enter_callback
       @window.clear_scroll_callback
       @window.clear_focus_callback
+      @window.clear_drop_callback
       if @locked
         @window.set_input_mode(::GLFW::InputMode::Cursor, ::GLFW::CursorMode::Normal)
         @locked = false
