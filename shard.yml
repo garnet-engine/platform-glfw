@@ -13,3 +13,6 @@ dependencies:
   garnet-input:
     github: garnet-engine/input
     branch: main
+  garnet-platform:
+    github: garnet-engine/platform
+    branch: main
