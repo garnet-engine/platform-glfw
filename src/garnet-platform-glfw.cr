@@ -42,7 +42,49 @@ module Garnet::Platform
       end
     end
 
+    @in_live_resize = false
+    @live_resize : Proc(Nil)? = nil
+    @last_live_fb : Tuple(Int32, Int32)? = nil
+
     private def initialize(@window)
+    end
+
+    # Registers a callback invoked synchronously during OS modal live-resize /
+    # window-refresh loops (macOS AppKit / Win32 drag-resizing) so UI and scene
+    # layout can recompute and present continuously while dragging a window edge.
+    def on_live_resize(&block : -> Nil) : Nil
+      @live_resize = block
+      fire = ->(from_size : Bool) do
+        return if @in_live_resize || closed?
+        fb = window.framebuffer_size
+        # Avoid double-rendering when macOS fires framebuffer_size followed immediately by refresh for the same dimensions
+        return if !from_size && @last_live_fb == fb
+        @last_live_fb = fb
+        @in_live_resize = true
+        {% if flag?(:darwin) %}
+          # Avoid stalling AppKit's modal resize transaction on vsync wait
+          ::GLFW.swap_interval(0)
+        {% end %}
+        begin
+          @live_resize.try &.call
+        ensure
+          {% if flag?(:darwin) %}
+            ::GLFW.swap_interval(1)
+          {% end %}
+          @in_live_resize = false
+        end
+      end
+      window.on_framebuffer_size(immediate: true) { |_w, _h| fire.call(true) }
+      window.on_refresh(immediate: true) { fire.call(false) }
+    end
+
+    # Clears any live-resize callback registered with `#on_live_resize`.
+    def clear_live_resize : Nil
+      @live_resize = nil
+      @last_live_fb = nil
+      return if window.closed?
+      window.clear_refresh_callback
+      window.clear_framebuffer_size_callback
     end
 
     {% if flag?(:wasm32) %}
@@ -153,6 +195,7 @@ module Garnet::Platform
     # Closes the window. Repeated calls have no effect.
     def close
       return if window.closed?
+      clear_live_resize
       ::GLFW.detach_context
       window.close
     end
