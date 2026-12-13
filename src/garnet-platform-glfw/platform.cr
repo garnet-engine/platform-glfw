@@ -128,6 +128,20 @@ module Garnet::Platform
       visible ? @window.show : @window.hide
     end
 
+    def toggle_maximize : Nil
+      return if @closed || @window.closed?
+      if @window.attribute(::GLFW::WindowHint::Maximized) != 0
+        @window.restore
+      else
+        @window.maximize
+      end
+    end
+
+    def minimize : Nil
+      return if @closed || @window.closed?
+      @window.iconify
+    end
+
     def cursor=(cursor : Garnet::Input::Cursor)
       return if @closed || @window.closed?
       if cursor.hidden?
@@ -272,9 +286,41 @@ module Garnet::Platform
         x, y = @window.cursor_position
         @events << WindowEvent.drop_files(paths, x.to_f32, y.to_f32)
       end
-      @window.on_framebuffer_size do |fb_w, fb_h|
+      @window.on_framebuffer_size(immediate: true) do |fb_w, fb_h|
         lw, lh = @window.size
         @events << WindowEvent.resize(lw, lh, fb_w, fb_h)
+        dispatch_live_resize(from_size: true)
+      end
+      @window.on_refresh(immediate: true) do
+        dispatch_live_resize(from_size: false)
+      end
+    end
+
+    @live_resize : Proc(Nil)? = nil
+    @in_live_resize = false
+    @last_live_fb : Tuple(Int32, Int32)? = nil
+
+    def on_live_resize(&block : -> Nil) : Nil
+      @live_resize = block
+    end
+
+    def clear_live_resize : Nil
+      @live_resize = nil
+      @last_live_fb = nil
+    end
+
+    private def dispatch_live_resize(*, from_size : Bool) : Nil
+      cb = @live_resize
+      return unless cb
+      return if @in_live_resize || closed?
+      fb = @window.framebuffer_size
+      return if !from_size && @last_live_fb == fb
+      @last_live_fb = fb
+      @in_live_resize = true
+      begin
+        cb.call
+      ensure
+        @in_live_resize = false
       end
     end
 
@@ -328,6 +374,8 @@ module Garnet::Platform
       @window.clear_cursor_position_callback
       @window.clear_drop_callback
       @window.clear_framebuffer_size_callback
+      @window.clear_refresh_callback
+      @live_resize = nil
     end
 
     private def map_cursor(cursor : Garnet::Input::Cursor) : ::GLFW::CursorShape

@@ -9,6 +9,10 @@ describe Garnet::Platform::GLFWPlatformHost do
     )
     Garnet::Platform::GLFWPlatformHost.open(options) do |window|
       window.host_kind.should eq Garnet::Platform::HostKind::GLFW
+      window.on_live_resize { window.framebuffer_size }
+      window.clear_live_resize
+      window.clear_live_resize
+      window.closed?.should be_false
       window.logical_size.should eq({200, 140})
       window.closed?.should be_false
       window.cursor = Garnet::Input::Cursor::Hand
