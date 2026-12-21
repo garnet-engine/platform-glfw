@@ -2,6 +2,7 @@ require "glfw"
 require "gl"
 require "garnet-input"
 require "./garnet-platform-glfw/input"
+require "./garnet-platform-glfw/gamepads"
 require "./garnet-platform-glfw/display"
 
 module Garnet::Platform
@@ -123,16 +124,7 @@ module Garnet::Platform
     # Polls standard-mapped native pads. Prefer `Platform::GLFWInput`, which
     # feeds `Input::Devices` for the engine input plugin. and applies the host focus state.
     def poll_gamepads(pads : Input::Gamepads(T)) : Nil forall T
-      samples = {} of Int32 => Input::GamepadSample
-      generations = {} of Int32 => UInt64
-      session = ::GLFW.session
-      (0..LibGLFW::JOYSTICK_LAST).each do |id|
-        if state = ::GLFW::Joystick.new(id).gamepad_state
-          samples[id] = self.class.gamepad_sample(state)
-          generations[id] = session.joystick_generation(id)
-        end
-      end
-      pads.poll(samples, focused: focused?, generations: generations)
+      GLFWGamepads.poll(pads, focused?)
     end
 
     # Converts a mapped native snapshot to the backend-independent input layout.

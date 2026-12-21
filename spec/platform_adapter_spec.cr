@@ -24,6 +24,22 @@ describe Garnet::Platform::GLFWPlatformHost do
     end
   end
 
+  it "refreshes the gamepad registry through the platform window and disconnects absent devices" do
+    options = Garnet::Platform::WindowOptions.new(width: 180, height: 120, title: "Input", visible: false, graphics_api: :none)
+    Garnet::Platform::GLFWPlatformHost.open(options) do |window|
+      pads = Garnet::Input::Gamepads(Garnet::Input::Gamepad).new
+      # A slot outside the native range is absent even on a developer's
+      # machine with one or more real controllers connected.
+      absent = LibGLFW::JOYSTICK_LAST + 1
+      pads.sample(absent, Garnet::Input::GamepadSample::NEUTRAL)
+      previous = pads[absent]
+      window.poll_events
+      window.as(Garnet::Platform::Window).poll_gamepads(pads)
+      previous.connected?.should be_false
+      pads.each { |id, pad| id.should be <= LibGLFW::JOYSTICK_LAST; pad.connected?.should be_true }
+    end
+  end
+
   {% if flag?(:darwin) %}
     it "attaches a CAMetalLayer when opened with GraphicsAPI::Metal on macOS" do
       options = Garnet::Platform::WindowOptions.new(

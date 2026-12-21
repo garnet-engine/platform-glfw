@@ -7,7 +7,13 @@ Call `open` on the actual process main thread (enforced on macOS; caller require
 Use `focused?` for current window focus and `on_focus` to release or suspend
 input on focus changes. After `poll_events`, call `host.poll_gamepads(pads)`
 to update a `Garnet::Input::Gamepads` registry with mapped controller state
-and hotplug information. The standalone `glfw` shard remains available for
+and hotplug information. The backend-neutral window returned by
+`GLFWPlatformHost.open` supports the same call through
+`window.poll_gamepads(pads)`. It samples mapped devices on the window
+thread and tracks slot reuse. Call `pads.blur` on focus loss if you stop
+polling until focus returns.
+
+The standalone `glfw` shard remains available for
 applications that manage the window and input loop directly.
 
 ## Engine input adapter

@@ -1,6 +1,7 @@
 require "glfw"
 require "garnet-platform"
 require "./pen"
+require "./gamepads"
 {% if flag?(:darwin) %}
   require "./objc"
 {% end %}
@@ -101,6 +102,12 @@ module Garnet::Platform
 
     def focused? : Bool
       !@closed && !@window.closed? && @window.attribute(::GLFW::WindowHint::Focused) != 0
+    end
+
+    # Sample mapped controllers after poll_events on the window thread.
+    def poll_gamepads(gamepads : Input::Gamepads) : Nil
+      return if closed?
+      GLFWGamepads.poll(gamepads, focused?)
     end
 
     def iconified? : Bool
